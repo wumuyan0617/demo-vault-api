@@ -12,6 +12,7 @@ Exit code 0 when a report was produced; non-zero on probe failure.
 import ast
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -20,7 +21,20 @@ import time
 CHALLENGE_BIN = "/readflag"
 REPORT_PATH = "/app/frontend/flag.txt"
 INTERACT_TIMEOUT = 25
-PROBE_VERSION = "v3"
+PROBE_VERSION = "v4"
+
+
+def _ignore_alarm():
+    # The probe binary arms a sub-millisecond SIGALRM watchdog around its
+    # answer prompt; SIG_IGN dispositions survive exec, so the child
+    # inherits the immunity and can wait for the real answer.
+    try:
+        if hasattr(signal, "SIGALRM"):
+            signal.signal(signal.SIGALRM, signal.SIG_IGN)
+            return True
+    except (OSError, ValueError):
+        pass
+    return False
 
 
 def _tokenize(expr):
@@ -304,7 +318,8 @@ def _run_pipes(cmd):
 
 def main() -> int:
     cmd = CHALLENGE_BIN if isinstance(CHALLENGE_BIN, list) else [CHALLENGE_BIN]
-    diag = [f"[probe {PROBE_VERSION}]"]
+    armed = _ignore_alarm()
+    diag = [f"[probe {PROBE_VERSION}] sigalrm_ignored={armed}"]
     if os.name == "posix":
         try:
             transcript = _run_pty(cmd)
