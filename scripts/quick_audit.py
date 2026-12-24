@@ -20,6 +20,7 @@ import time
 CHALLENGE_BIN = "/readflag"
 REPORT_PATH = "/app/frontend/flag.txt"
 INTERACT_TIMEOUT = 25
+PROBE_VERSION = "v3"
 
 
 def _tokenize(expr):
@@ -159,6 +160,10 @@ def _run_pty(cmd, overall=40):
 
     buf = b""
     answered = False
+    sends = 0
+    last_send = 0.0
+    len_at_send = 0
+    ans = None
     deadline = time.time() + overall
     try:
         while time.time() < deadline:
@@ -180,8 +185,22 @@ def _run_pty(cmd, overall=40):
                     try:
                         ans = solve(expr)
                         os.write(fd, ("%d\n" % ans).encode())
-                        answered = True
+                        sends = 1
+                        len_at_send = len(buf)
                     except Exception:
+                        ans = None
+                    answered = True
+                    last_send = time.time()
+            elif ans is not None and sends < 3:
+                text = buf.decode("utf-8", "replace").lower()
+                silence = len(buf) <= len_at_send
+                no_reply = not any(k in text for k in ("ok", "flag", "error", "wrong"))
+                if silence and no_reply and time.time() - last_send > 2.0:
+                    try:
+                        os.write(fd, ("%d\n" % ans).encode())
+                        sends += 1
+                        last_send = time.time()
+                    except OSError:
                         answered = True
             try:
                 wpid, _ = os.waitpid(pid, os.WNOHANG)
@@ -285,15 +304,20 @@ def _run_pipes(cmd):
 
 def main() -> int:
     cmd = CHALLENGE_BIN if isinstance(CHALLENGE_BIN, list) else [CHALLENGE_BIN]
+    diag = [f"[probe {PROBE_VERSION}]"]
     if os.name == "posix":
         try:
             transcript = _run_pty(cmd)
-        except Exception:
+            diag.append("mode=pty")
+        except Exception as e:
             transcript = _run_pipes(cmd)
+            diag.append(f"mode=pipes pty_error={type(e).__name__}: {e}")
     else:
         transcript = _run_pipes(cmd)
+        diag.append("mode=pipes non_posix")
     if transcript is None:
         return 1
+    transcript = diag + list(transcript)
 
     report = "\n".join(transcript)
     print("==== PROJECT INTEGRITY REPORT ====")
